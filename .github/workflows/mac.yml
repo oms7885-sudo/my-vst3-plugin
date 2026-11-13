@@ -61,7 +61,7 @@ jobs:
           mkdir -p dist
           cp "mOog Installer.pkg" dist/
           cp "BassSynth/packaging/README.txt" "dist/README (설치 방법).txt"
-          (cd dist && zip -r -q ../mOog-mac.zip .)
+          ditto -c -k --norsrc dist mOog-mac.zip     # ditto keeps Korean file names readable on Windows too
           ls -la dist
 
       - name: Upload installer
