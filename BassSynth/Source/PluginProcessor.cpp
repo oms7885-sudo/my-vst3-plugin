@@ -182,7 +182,9 @@ bsyn::Params BassSynthProcessor::readParams() const
     p.outGainDb = f ("outGain"); p.dry = f ("dry");
     // Real-Synth mode: everything that sounds runs 50 ms behind the DI, so a note starts with its pitch
     // already found. Real-Time: no delay.
-    p.lookMs = c ("mode") == 1 ? 50.0f : 0.0f;
+    // MIDI mode: the notes come from the keyboard, nothing to wait for
+    p.midi = b ("midiIn");
+    p.lookMs = ! p.midi && c ("mode") == 1 ? 50.0f : 0.0f;
     return p;
 }
 
@@ -202,12 +204,25 @@ bool BassSynthProcessor::isBusesLayoutSupported (const BusesLayout& layouts) con
     return true;
 }
 
-void BassSynthProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void BassSynthProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
     const int numIn  = getTotalNumInputChannels();
     const int numOut = getTotalNumOutputChannels();
     const int n = buffer.getNumSamples();
+
+    // MIDI notes reach the engine on their own sample (it uses them only while the MIDI switch is on)
+    auto ev = midi.cbegin();
+    const auto feedMidi = [&] (int at)
+    {
+        for (; ev != midi.cend() && (*ev).samplePosition <= at; ++ev)
+        {
+            const auto m = (*ev).getMessage();
+            if (m.isNoteOn()) engine.midiNoteOn (m.getNoteNumber());
+            else if (m.isNoteOff()) engine.midiNoteOff (m.getNoteNumber());
+            else if (m.isAllNotesOff() || m.isAllSoundOff()) engine.midiAllOff();
+        }
+    };
 
     engine.setParams (readParams());
     // the host lines the track up by this much (playback and export; not what is played live)
@@ -227,14 +242,16 @@ void BassSynthProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::M
         inPkL = juce::jmax (pl, inPkL * fall); inPkR = juce::jmax (pr, inPkR * fall);
         if (inPkR > 2.0f * inPkL + 1e-5f) inSide = 1; else if (inPkL > 2.0f * inPkR + 1e-5f) inSide = 0;
         const float* src = inSide == 1 ? r : l;
-        for (int i = 0; i < n; ++i) l[i] = engine.process (src[i]);
+        for (int i = 0; i < n; ++i) { feedMidi (i); l[i] = engine.process (src[i]); }
     }
     else
         for (int i = 0; i < n; ++i)
         {
+            feedMidi (i);
             const float x = r != nullptr ? 0.5f * (l[i] + r[i]) : l[i];
             l[i] = engine.process (x);
         }
+    feedMidi (n);   // events stamped past the block's end, if a host sends any
     for (int ch = 1; ch < numOut; ++ch)
         buffer.copyFrom (ch, 0, buffer, 0, 0, n);
 

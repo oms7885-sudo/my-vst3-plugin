@@ -37,7 +37,7 @@ jobs:
           cp -R "$A/AU/mOog.component" ~/Library/Audio/Plug-Ins/Components/
           killall -9 AudioComponentRegistrar 2>/dev/null || true
           sleep 3
-          auval -v aufx Blsy Omsk | tail -40 || echo "auval did not pass (see above)"
+          auval -v aumf Blsy Omsk | tail -40 || echo "auval did not pass (see above)"
 
       - name: Make the installer
         run: |
