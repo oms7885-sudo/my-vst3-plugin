@@ -173,6 +173,8 @@ inline constexpr Param params[] = {
       "DRY DI\n원래 DI 소리를 필터를 거치지 않고 신스와 섞는 양입니다. 0이면 신스 소리만 납니다." },
     { "mode", "Mode", "Mode", "Setup", Kind::Choice, 0.0f, 1.0f, 1.0f, 0.0f, "", "Real-Time|Real-Synth",
       "MODE\nReal-Time: 지연이 없습니다. 들으면서 연주하고 녹음할 때 씁니다. 대신 음이 시작되는 약 0.04초 동안은 음정을 아직 몰라서 신스 톤이 조금 흐트러집니다.\nReal-Synth: 소리가 0.05초 늦게 나오는 대신 음의 첫 순간부터 깨끗한 신스 소리가 납니다. 녹음된 DI를 재생해 음원을 뽑을 때 씁니다. 재생과 내보내기에서는 큐베이스가 이 지연을 자동으로 맞춰 주므로 박자가 밀리지 않습니다. 실시간으로 치면서 들을 때만 늦게 들립니다." },
+    { "midiIn", "MIDI Mode", "MIDI", "Setup", Kind::Bool, 0.0f, 1.0f, 0.0f, 0.0f, "", nullptr,
+      "MIDI\n켜면 베이스 DI 대신 MIDI 건반으로 연주합니다. 음정, 음의 시작과 끝을 모두 MIDI 노트에서 받고 지연은 없습니다(Mode 스위치는 쓰이지 않습니다).\n실기 Model D 건반처럼 누른 건반 중 가장 낮은 음이 나고, 건반을 떼지 않고 이어 치면 컨투어가 다시 시작되지 않습니다. 세기(벨로시티)는 쓰지 않습니다.\nRange 16'에서 건반 음 그대로 납니다 (E1 = 41 Hz, 베이스 개방 E현과 같음).\n스탠드얼론 앱: Options > Audio/MIDI Settings에서 MIDI 입력 장치를 켜 주세요." },
 };
 
 inline constexpr int numParams = (int) (sizeof (params) / sizeof (params[0]));

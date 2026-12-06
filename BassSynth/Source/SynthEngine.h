@@ -67,6 +67,7 @@ struct Params
     float atkGain = 1.0f;     // proto: level of that DI stretch against the oscillators
     float atkDrive = 8.0f;    // proto: how hard that DI stretch is pushed into the curve (more = brighter)
     float lookMs = 0.0f;      // proto: ms of look-ahead (Real-Synth mode); the plug-in must report it as latency
+    bool  midi = false;       // MIDI mode: notes come from midiNoteOn/Off instead of the DI (pitch, trigger, gate)
     float beatGate = 0.0f;    // proto: fundamental below this x its recent peak = a beat null (0 = off; 0.3 tried: open strings better, more octave errors)
     float resK = -1.0f;       // proto, for calibration: feedback amount given directly (>= 0)
     float resTop = 5.5f;      // proto: feedback amount at Emphasis 10
@@ -171,7 +172,31 @@ public:
         std::fill (std::begin (sv), std::end (sv), 0.0);
         std::fill (std::begin (hs2), std::end (hs2), 0.0);
         dcX = dcY = 0; fbZ = 0; preX = preY = apX = apY = 0; fbL = 0;
+        midiAllOff(); midiPh = 0;
         n = 0;
+    }
+
+    // ---- MIDI mode (Model D keyboard: lowest held key sounds; the contours restart only when a key is
+    // pressed with none held, so legato playing glides between pitches without a new attack) ----
+    // A note plays at its own pitch with the oscillator Range on 16' (the range at which a bass DI sounds
+    // at its own pitch): E1 = 41 Hz, like the open E string.
+    void midiNoteOn (int note)
+    {
+        if (note < 0 || note > 127) return;
+        if (midiHeld == 0) midiTrig = true;
+        if (! midiKey[note]) { midiKey[note] = true; ++midiHeld; }
+        midiPitch();
+    }
+    void midiNoteOff (int note)
+    {
+        if (note < 0 || note > 127 || ! midiKey[note]) return;
+        midiKey[note] = false; --midiHeld;
+        if (midiHeld > 0) midiPitch();
+    }
+    void midiAllOff()
+    {
+        std::fill (std::begin (midiKey), std::end (midiKey), false);
+        midiHeld = 0; midiTrig = false;
     }
 
     // Call once per block. Recomputes the parameter-dependent coefficients.
@@ -270,15 +295,22 @@ public:
         bool onset = false;
         // a pick often sounds a small click first and the full note 20-50 ms later: when the level
         // jumps well above the click inside the hold time, restart the note right there (on the beat)
-        const bool upgrade = gateOn && i - lastOn <= hold && i - lastOn > 15 * BL
-                             && Pn > 2.5 * std::max (onP, (double) phb[(bi - 10) & 63]) && Pn > pkP * 0.3;
+        bool upgrade = gateOn && i - lastOn <= hold && i - lastOn > 15 * BL
+                       && Pn > 2.5 * std::max (onP, (double) phb[(bi - 10) & 63]) && Pn > pkP * 0.3;
         // fast playing: a re-pick on a ringing string only lifts the level by about as much as the last
         // note had decayed (often 1.5-2x at 16ths). Accept a smaller jump (1.5x at Pick Sens 2) when
         // the previous note has clearly died away, it is at least 70 ms old, and the new level is
         // close to that note's own peak (so damping noise and small bounces don't count)
         const bool fastPick = decayed && i - lastOn > fastGap && Pn > (1 + (p.pickSens - 1) * 0.5) * Mn
                               && Pn > 0.6 * notePkP && Pn > std::max (thr * 1.5, pkP * 0.25);
-        if (upgrade || fastPick || (Pn > p.pickSens * Mn && Pn > std::max (thr * 1.5, pkP * 0.25) && i - lastOn > hold)) { onset = true; gateOn = true; }
+        if (p.midi)
+        {
+            upgrade = false;
+            if (midiTrig) { midiTrig = false; onset = true; gateOn = true; }
+            else if (gateOn && midiHeld == 0) { gateOn = false; fs = 3; as = 3; }
+            else if (! gateOn && midiHeld > 0) { onset = true; gateOn = true; }   // just switched to MIDI with a key down
+        }
+        else if (upgrade || fastPick || (Pn > p.pickSens * Mn && Pn > std::max (thr * 1.5, pkP * 0.25) && i - lastOn > hold)) { onset = true; gateOn = true; }
         else if (gateOn && Pn < std::max (thr, notePkP * 0.12)) { gateOn = false; fs = 3; as = 3; }
         if (onset)
         {
@@ -486,6 +518,16 @@ public:
             cycO = (int64_t) fl; phO = un - fl; dphO = un - unP; unP = un;
             if (dphO < -0.5 || dphO > 0.5) dphO = d2;
         }
+        if (p.midi)
+        {
+            // the oscillators run free at the key's pitch
+            garb = false;
+            const double w = midiHz / sr;
+            midiPh += w;
+            if (midiPh >= 1024.0) midiPh -= 1024.0;      // a whole number of 32'/LO cycles: no jump
+            const double fl = std::floor (midiPh);
+            cycO = (int64_t) fl; phO = midiPh - fl; dphO = w;
+        }
         const double dt = std::min (std::max (dphO, 1e-4), 0.05);
         dbgOsc = (double) cycO + phO;
 
@@ -499,7 +541,7 @@ public:
         const double cents2 = 2.6 + p.vintage * 4.0 * dw[0], cents3 = -1.9 + p.vintage * 4.0 * dw[1];   // proto
 
         // ---- oscillator bank: drawn from the DI's own phase (no pitch tracking) ----
-        const double gAmp = std::min (1.0, agd * 40.0);
+        const double gAmp = p.midi ? 1.0 : std::min (1.0, agd * 40.0);
         const OscPh q1 = oscPhase (p.osc1Range, phO, dt, cycO, 0.0, acc[0]);
         const OscPh q2 = oscPhase (p.osc2Range, phO, dt, cycO, p.osc2Freq + cents2 / 100.0, acc[1]);
         const double o1 = p.osc1On && p.osc1Lvl > 0 ? oscWave (p.osc1Wave, false, q1) : 0.0;
@@ -604,12 +646,14 @@ public:
         else if (as == 2) ae += (p.aS - ae) * caD;
         else if (as == 3) ae += (0 - ae) * (p.decaySw ? caD : relFast);
 
-        const double dynF = (1 - p.dyn) + p.dyn * std::min (1.0, eF * 2.2);
-        const double tf = std::min (1.0, eF / (notePk * p.tail + 1e-6));
+        // (MIDI mode: no DI level to follow - every key plays at full level, like the Model D's keyboard)
+        const double dynF = p.midi ? 1.0 : (1 - p.dyn) + p.dyn * std::min (1.0, eF * 2.2);
+        const double tf = p.midi ? 1.0 : std::min (1.0, eF / (notePk * p.tail + 1e-6));
         tfS += (tf - tfS) * (tf > tfS ? tfA : tfR);
         // a pick much softer than the recent notes (a click before the real pluck, a ghost note) plays
         // softer; measured over the note's first 30 ms as its attack builds
-        if (gateOn && i - lastOn < 30 * BL)
+        if (p.midi) vel = 1.0;
+        else if (gateOn && i - lastOn < 30 * BL)
             vel = std::min (1.0, std::max (0.2, notePkP / (0.4 * refOn + 1e-9)));
         velS += (vel - velS) * velA;
         double aeU = ae, gU = velS * dynF * (p.tail > 0 ? tfS * tfS : 1.0);
@@ -624,7 +668,8 @@ public:
         const double dc = yv - dcX + dcA * dcY; dcX = yv; dcY = dc;
         fbZ = dc;
 
-        lastFreq = (gateOn && zf > 0 && i - lastEdge < sr / 25.0) ? zf : 0.0;
+        if (p.midi) lastFreq = gateOn ? midiHz : 0.0;
+        else lastFreq = (gateOn && zf > 0 && i - lastEdge < sr / 25.0) ? zf : 0.0;
         if (onset) trigCount++;
         return (float) (softLimit (dc * outGain) + p.dry * dryIn);
     }
@@ -918,6 +963,12 @@ private:
     double hpY = 0, hpX = 0, cEnv = 0, agc = 0, agd = 0, eF = 0, eS = 0;
     double onP = 0, vel = 1, velS = 1, refOn = 0, runMax = 0, fastGap = 3087; bool decayed = false;
     bool gateOn = false; double lastOn = -1e9, pk = 0, notePk = 0; double tfS = 1;
+    bool midiKey[128] = {}; int midiHeld = 0; bool midiTrig = false; double midiHz = 41.2, midiPh = 0;
+    void midiPitch()
+    {
+        for (int q = 0; q < 128; ++q)
+            if (midiKey[q]) { midiHz = 440.0 * std::pow (2.0, (q - 69) / 12.0); return; }
+    }
     double h0X = 0, h0Y = 0, cbm = 0, pkP = 0, notePkP = 0; int bc = 0, BL = 44, PW = 13; int64_t bi = 0;
     float bm[64] {}, phb[64] {};
     int s = -1; int64_t lastEdge = -1; double zf = 0, per = 800, wnP = 0;

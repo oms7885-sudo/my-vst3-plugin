@@ -37,7 +37,7 @@ jobs:
           cp -R "$A/AU/mOog.component" ~/Library/Audio/Plug-Ins/Components/
           killall -9 AudioComponentRegistrar 2>/dev/null || true
           sleep 3
-          auval -v aufx Blsy Omsk | tail -40 || echo "auval did not pass (see above)"
+          auval -v aumf Blsy Omsk | tail -40 || echo "auval did not pass (see above)"
 
       - name: Make the installer
         run: |
@@ -61,7 +61,7 @@ jobs:
           mkdir -p dist
           cp "mOog Installer.pkg" dist/
           cp "BassSynth/packaging/README.txt" "dist/README (설치 방법).txt"
-          (cd dist && zip -r -q ../mOog-mac.zip .)
+          ditto -c -k --norsrc dist mOog-mac.zip     # ditto keeps Korean file names readable on Windows too
           ls -la dist
 
       - name: Upload installer
